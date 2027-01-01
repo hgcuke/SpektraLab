@@ -70,7 +70,7 @@ const TARGETS = {
     hostDir: join(buildDir, 'host-linux-x64'),
     exe: 'spektralab-host',
     triple: 'x86_64-unknown-linux-gnu',
-    bundles: 'deb,appimage',
+    bundles: process.env.SPEKTRALAB_LINUX_BUNDLES ?? 'deb,appimage,rpm',
     out: 'linux',
     extra: [],
   },

@@ -1,0 +1,107 @@
+# Build a Fedora 45 x86_64 RPM of SpektraLab (Tauri desktop app + engine host).
+#
+# The Linux port lives on the Windows_Linux branch; this workflow branches from
+# it and does everything inside a fedora:45 container, so the binary is linked
+# against Fedora 45's libraries, rpmbuild records Fedora's shared-library
+# dependencies, and the RPM installs on Fedora 45 with dnf.
+name: Fedora 45 RPM
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fedora-rpm]
+
+concurrency:
+  group: fedora-rpm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rpm-x86_64:
+    name: Fedora 45 x86_64 RPM
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:45
+    timeout-minutes: 180
+    steps:
+      - name: Bootstrap git
+        run: dnf install -y git
+
+      - uses: actions/checkout@v4
+
+      - name: Fedora build dependencies
+        run: |
+          dnf install -y \
+            ca-certificates curl tar xz zstd findutils which patch rsync \
+            gcc gcc-c++ libstdc++-static \
+            cmake ninja-build glslang nasm python3 python3-pip python3-devel \
+            pkgconf-pkg-config perl \
+            webkit2gtk-4.1-devel gtk3-devel librsvg2-devel openssl-devel \
+            patchelf file desktop-file-utils rpm-build
+          # Optional Tauri desktop deps (not needed with default features).
+          dnf install -y libxdo-devel || true
+          glslangValidator --version
+
+      # The engine's Lensfun/GLib step requires Meson 1.9.2 exactly, and Python >= 3.12.
+      - name: Meson 1.9.2 in a venv
+        run: |
+          python3 -m venv /opt/spk-meson
+          /opt/spk-meson/bin/pip install --no-cache-dir meson==1.9.2
+          echo "/opt/spk-meson/bin" >> "$GITHUB_PATH"
+          /opt/spk-meson/bin/meson --version
+          python3 --version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Rust toolchain
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build the Linux engine host (deps, codecs, host)
+        run: |
+          . "$HOME/.cargo/env"
+          cargo --version && rustc --version
+          node --version
+          engine/build-linux.sh
+
+      - name: npm ci
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build the RPM
+        working-directory: desktop
+        env:
+          SPEKTRALAB_LINUX_BUNDLES: rpm
+        run: node scripts/package.mjs linux
+
+      - name: Inspect and install-test the RPM
+        run: |
+          set -eux
+          rpmfile=$(ls desktop/release/linux/*.rpm)
+          echo "$rpmfile"
+          rpm -qip "$rpmfile"
+          echo "--- Requires ---"
+          rpm -qpR "$rpmfile" | sort
+          echo "--- Files ---"
+          rpm -qlp "$rpmfile" | head -100
+          dnf install -y "$rpmfile"
+          rpm -qa | grep -i spektralab
+          ls -l /usr/bin/spektralab* || true
+          /usr/bin/spektralab-host --help 2>&1 | head -5 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spektralab-fedora45-x86_64-rpm
+          path: desktop/release/linux/*.rpm
+          if-no-files-found: error
+          retention-days: 30
