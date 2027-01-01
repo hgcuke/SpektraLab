@@ -41,7 +41,7 @@ jobs:
             gcc gcc-c++ libstdc++-static \
             cmake ninja-build glslang nasm python3 python3-pip python3-devel \
             pkgconf-pkg-config perl \
-            webkit2gtk-4.1-devel gtk3-devel librsvg2-devel openssl-devel \
+            webkit2gtk4.1-devel gtk3-devel librsvg2-devel openssl-devel \
             patchelf file desktop-file-utils rpm-build
           # Optional Tauri desktop deps (not needed with default features).
           dnf install -y libxdo-devel || true
